@@ -1,0 +1,41 @@
+# Runs k6 alongside a locally-running Capsule stack.
+#
+# The API + worker are expected to be running on the host (via `npm run dev` /
+# `npm run worker`), together with mongo + redis from the main docker-compose.yml.
+# k6 targets them through host.docker.internal.
+#
+#   # 1. start infra + app on the host
+#   docker compose up -d mongo redis
+#   (cd backend && npm run dev)      # terminal A
+#   (cd backend && npm run worker)   # terminal B
+#
+#   # 2. run the load test
+#   docker compose -f docker-compose.loadtest.yml run --rm k6-load
+#   # ...or the stress test
+#   docker compose -f docker-compose.loadtest.yml run --rm k6-stress
+services:
+  k6-load:
+    image: grafana/k6:latest
+    environment:
+      BASE_URL: "http://host.docker.internal:4000"
+      VUS: "50"
+      DURATION: "2m"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./backend/tests/load:/scripts
+    working_dir: /scripts
+    command: ["run", "loadtest.js"]
+
+  k6-stress:
+    image: grafana/k6:latest
+    environment:
+      BASE_URL: "http://host.docker.internal:4000"
+      VUS: "20"
+      DURATION: "1m"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./backend/tests/load:/scripts
+    working_dir: /scripts
+    command: ["run", "stress.js"]
