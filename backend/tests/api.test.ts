@@ -61,11 +61,11 @@ async function api(path: string, init?: RequestInit) {
   return { status: res.status, body: await res.json() };
 }
 
-describe.runIf(ctx)("Problem API", () => {
-  afterAll(async () => {
-    await ctx?.teardown();
-  });
+afterAll(async () => {
+  await ctx?.teardown();
+});
 
+describe.runIf(ctx)("Problem API", () => {
   it("reports health with supported languages", async () => {
     const { status, body } = await api("/api/health");
     expect(status).toBe(200);
