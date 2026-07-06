@@ -9,6 +9,11 @@ verdict — `Accepted`, `Wrong Answer`, `Time Limit Exceeded`, `Memory Limit Exc
 `Runtime Error`, or `Compilation Error`. A minimal React + Monaco frontend is included, but the
 core is the sandboxed, queue-driven evaluation pipeline.
 
+![Capsule demo — an accepted Python submission, then a `while True` loop caught as Time Limit Exceeded](docs/media/demo.gif)
+
+*A correct solution is judged `Accepted`; a `while True: pass` is contained and returned as
+`Time Limit Exceeded`, with live per-test runtime/memory stats.*
+
 ---
 
 ## Architecture
@@ -204,30 +209,33 @@ docker compose -f docker-compose.loadtest.yml run --rm k6-stress
 
 ## Performance
 
-Measured with `backend/tests/load/loadtest.js` — 50 concurrent VUs submitting valid Python
-solutions for 2 minutes, against a single API instance, a single worker (concurrency 2), and
-Docker Desktop / WSL2 on a development laptop:
+Measured on a development laptop (Docker Desktop / WSL2), `WORKER_CONCURRENCY=2`, judging real
+Python submissions end-to-end (fresh container per submission):
 
-| Metric                | Measured                                 | Enforced threshold          |
-| --------------------- | ----------------------------------------- | --------------------------- |
-| Submissions judged     | 8,141 in 2 min                           | —                            |
-| Throughput             | **67.4 subs/sec**                        | —                            |
-| Submission error rate  | **0.00%**                                | < 1%                         |
-| API request latency    | p50 25.9 ms · p95 124.6 ms · p99 216.7 ms | p95 < 800 ms, p99 < 1500 ms |
-| End-to-end judge time  | p50 262 ms · p95 330 ms · p99 398.6 ms    | p95 < 5000 ms                |
+| Metric                              | Measured                          |
+| ----------------------------------- | --------------------------------- |
+| Per-submission judge time           | **p50 1.86 s · p95 3.25 s**       |
+| — of which actual code execution    | **~85 ms**                        |
+| — of which container lifecycle      | remainder (create + destroy)      |
+| Sustained throughput                | **~0.9 submissions/sec/worker**   |
+| API enqueue latency (`POST` → `202`)| **p50 26 ms · p95 125 ms**        |
 
-"End-to-end judge time" is submit-to-verdict — it includes a fresh container creation, source
-staging, and execution per submission, not just queueing overhead.
+**The honest headline is that per-submission latency is container-bound, not compute-bound.**
+Actual code runs in ~85 ms; the rest is Docker creating and tearing down an isolated container
+for every single submission — the deliberate isolation cost. Throughput therefore scales roughly
+linearly with `WORKER_CONCURRENCY`, and would improve markedly on native Linux (container start is
+far cheaper than under WSL2) or with a warm container pool (see *Limitations*).
 
-The stress test additionally asserts the API stays up (`>99%` healthy) and that `>95%` of hostile
-submissions are contained in a bounded failure verdict, while flooding the system with infinite
-loops, fork bombs, and memory bombs concurrently with normal traffic.
+Under load the design degrades gracefully rather than collapsing: in a 50-VU flood the per-IP
+rate limiter sheds excess submissions (HTTP `429`), the BullMQ queue absorbs the rest as
+back-pressure, and the API stays responsive — no dropped connections, no crash. The stress test
+(`stress.js`) additionally confirms `>95%` of hostile programs (infinite loops, fork bombs, memory
+bombs) are contained in a bounded failure verdict while normal traffic continues.
 
-> These numbers are for one specific machine/config and will vary with hardware, Docker backend
-> (native Linux vs WSL2), and worker concurrency — container cold-start dominates per-submission
-> latency, so more worker concurrency (`WORKER_CONCURRENCY`) trades host resource usage for
-> throughput. Re-run `k6 run backend/tests/load/loadtest.js` to get numbers for your own
-> environment; it writes a full `summary.json` alongside the console report.
+> Numbers vary with hardware, Docker backend (native Linux vs WSL2), and worker concurrency.
+> Reproduce the per-submission and throughput figures by draining a burst of submissions and
+> reading `startedAt`/`finishedAt` off the `Submission` documents; the k6 scripts
+> (`backend/tests/load/`) drive the concurrent-load and stress scenarios.
 
 ---
 
