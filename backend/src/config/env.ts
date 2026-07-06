@@ -52,6 +52,15 @@ export const env = {
   },
 
   workerConcurrency: num("WORKER_CONCURRENCY", 2),
+
+  rateLimit: {
+    // Submissions are the expensive path (each spins up a real container), so
+    // they get a tighter per-IP budget than authoring endpoints.
+    submissionWindowMs: num("RATE_LIMIT_SUBMISSION_WINDOW_MS", 60_000),
+    submissionMax: num("RATE_LIMIT_SUBMISSION_MAX", 20),
+    problemWindowMs: num("RATE_LIMIT_PROBLEM_WINDOW_MS", 60_000),
+    problemMax: num("RATE_LIMIT_PROBLEM_MAX", 30),
+  },
 } as const;
 
 export const isProd = env.nodeEnv === "production";
