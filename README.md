@@ -86,6 +86,7 @@ matters**:
 | **Wall-clock kill switch** | `timeout -k 1 <t>` in-container + host-side backstop | Deterministic TLE; a program that traps `SIGTERM` is `SIGKILL`ed after a 1 s grace. |
 | **Bounded output** | capped stdout/stderr capture | A program printing forever can't exhaust host memory via the log pipe. |
 | **Guaranteed cleanup** | `container.remove({ force: true })` in `finally` | No leaked containers, even on crash paths. |
+| **Per-IP admission control** | Redis-backed rate limit on `POST /api/submissions` (20/min) and `POST /api/problems` (30/min) | Every submission spins up a real container; BullMQ smooths *execution* concurrency but not *enqueue* rate — without this, one client can flood the queue and starve everyone else. Fails open (lets requests through, logs a warning) if Redis itself is unreachable, so a rate-limiter outage never becomes an API outage. |
 
 Hardening is on by default and can be toggled with `EXEC_READONLY_ROOTFS` (see `.env.example`).
 
@@ -203,22 +204,30 @@ docker compose -f docker-compose.loadtest.yml run --rm k6-stress
 
 ## Performance
 
-The load test enforces these **thresholds** (the run fails if they're breached):
+Measured with `backend/tests/load/loadtest.js` — 50 concurrent VUs submitting valid Python
+solutions for 2 minutes, against a single API instance, a single worker (concurrency 2), and
+Docker Desktop / WSL2 on a development laptop:
 
-| Metric                          | Threshold        |
-| ------------------------------- | ---------------- |
-| API request latency p95         | < 800 ms         |
-| API request latency p99         | < 1500 ms        |
-| End-to-end judge time p95       | < 5000 ms        |
-| Submission error rate           | < 1%             |
+| Metric                | Measured                                 | Enforced threshold          |
+| --------------------- | ----------------------------------------- | --------------------------- |
+| Submissions judged     | 8,141 in 2 min                           | —                            |
+| Throughput             | **67.4 subs/sec**                        | —                            |
+| Submission error rate  | **0.00%**                                | < 1%                         |
+| API request latency    | p50 25.9 ms · p95 124.6 ms · p99 216.7 ms | p95 < 800 ms, p99 < 1500 ms |
+| End-to-end judge time  | p50 262 ms · p95 330 ms · p99 398.6 ms    | p95 < 5000 ms                |
+
+"End-to-end judge time" is submit-to-verdict — it includes a fresh container creation, source
+staging, and execution per submission, not just queueing overhead.
 
 The stress test additionally asserts the API stays up (`>99%` healthy) and that `>95%` of hostile
-submissions are contained in a bounded failure verdict.
+submissions are contained in a bounded failure verdict, while flooding the system with infinite
+loops, fork bombs, and memory bombs concurrently with normal traffic.
 
-> Absolute throughput and latency depend heavily on host hardware, Docker backend (native vs
-> WSL2), and worker concurrency (container cold-start dominates per-submission latency). Run the
-> k6 scripts above to get real numbers for your environment; `loadtest.js` writes a full
-> `summary.json` and prints p50/p95/p99, throughput, and error rate.
+> These numbers are for one specific machine/config and will vary with hardware, Docker backend
+> (native Linux vs WSL2), and worker concurrency — container cold-start dominates per-submission
+> latency, so more worker concurrency (`WORKER_CONCURRENCY`) trades host resource usage for
+> throughput. Re-run `k6 run backend/tests/load/loadtest.js` to get numbers for your own
+> environment; it writes a full `summary.json` alongside the console report.
 
 ---
 
@@ -268,6 +277,13 @@ uid, an escape attempt starts from the weakest possible position.
 - **Peak-memory accuracy.** Measured by sampling container stats during the run (reliable across
   cgroup v1/v2), but very short spikes between samples can be under-counted. → *Future:* read the
   kernel's cgroup `memory.peak` directly where available.
+- **No authentication.** All endpoints are open — anyone can create problems or submissions. Rate
+  limiting caps abuse volume but doesn't attribute it to a user. → *Future:* API keys or accounts,
+  with per-user (not just per-IP) quotas.
+- **No stalled-job recovery.** The queue deliberately uses `attempts: 1` (judging isn't safe to
+  retry blindly), but that means if a worker process dies mid-judge, the `Submission` is left in
+  `Running` forever with nothing to reconcile it. → *Future:* a periodic sweep that times out
+  submissions stuck in `Running` past some deadline and marks them `Internal Error`.
 
 ---
 
