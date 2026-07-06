@@ -104,6 +104,26 @@ describe.runIf(ctx)("Problem API", () => {
     });
     expect(status).toBe(400);
   });
+
+  // Regression: a test case with empty stdin (a program that reads no input) must
+  // be accepted. Mongoose `required: true` on a String rejects "", which used to
+  // leave an orphaned problem with zero test cases and 500 the request.
+  it("accepts a test case with empty input and persists it", async () => {
+    const create = await api("/api/problems", {
+      method: "POST",
+      body: JSON.stringify({
+        slug: "no-input",
+        title: "No Input",
+        statement: "Print a constant.",
+        testCases: [{ input: "", expectedOutput: "hello\n", sample: true }],
+      }),
+    });
+    expect(create.status).toBe(201);
+
+    const detail = await api("/api/problems/no-input");
+    expect(detail.body.problem.samples).toHaveLength(1);
+    expect(detail.body.problem.samples[0].input).toBe("");
+  });
 });
 
 describe.runIf(ctx)("Submission API", () => {

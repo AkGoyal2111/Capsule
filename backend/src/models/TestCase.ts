@@ -9,8 +9,11 @@ import { Schema, model, type InferSchemaType, Types } from "mongoose";
 const testCaseSchema = new Schema(
   {
     problem: { type: Schema.Types.ObjectId, ref: "Problem", required: true, index: true },
-    input: { type: String, required: true },
-    expectedOutput: { type: String, required: true },
+    // `required: true` on a String rejects "" — but empty stdin (a program that
+    // reads no input) and empty expected output are both legitimate, so default
+    // to "" instead. Presence is already enforced at the API layer by Zod.
+    input: { type: String, default: "" },
+    expectedOutput: { type: String, default: "" },
     /** Sample cases are shown to users; non-sample cases are hidden. */
     sample: { type: Boolean, default: false },
     /** Ordering within the problem. */

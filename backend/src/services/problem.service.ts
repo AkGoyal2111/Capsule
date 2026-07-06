@@ -48,15 +48,23 @@ export async function createProblem(input: CreateProblemInput) {
     memoryLimitMb: input.memoryLimitMb ?? 256,
   });
 
-  await TestCase.insertMany(
-    input.testCases.map((tc, order) => ({
-      problem: problem._id,
-      input: tc.input,
-      expectedOutput: tc.expectedOutput,
-      sample: tc.sample ?? false,
-      order,
-    }))
-  );
+  // Roll back the problem if test-case insertion fails, so we never leave an
+  // orphaned problem with zero test cases (which would make every submission
+  // to it fail with "Problem has no test cases").
+  try {
+    await TestCase.insertMany(
+      input.testCases.map((tc, order) => ({
+        problem: problem._id,
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+        sample: tc.sample ?? false,
+        order,
+      }))
+    );
+  } catch (err) {
+    await Problem.deleteOne({ _id: problem._id });
+    throw new HttpError(400, `Failed to create test cases: ${err instanceof Error ? err.message : String(err)}`);
+  }
 
   return { slug: problem.slug, id: String(problem._id) };
 }
